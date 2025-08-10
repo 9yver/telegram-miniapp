@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <title>Boutique T-Shirt</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/@tonconnect/ui@latest/dist/tonconnect-ui.min.css">
+  <script src="https://unpkg.com/@tonconnect/ui@latest"></script>
+  <style>
+    body{margin:0;font-family:system-ui,Arial;background:#0e0f13;color:#e7e9ee}
+    .wrap{max-width:640px;margin:0 auto;padding:16px 14px 100px}
+    header{display:flex;justify-content:space-between;align-items:center;padding:12px 0}
+    .card{background:#16181f;border:1px solid rgba(255,255,255,.07);border-radius:12px;padding:14px;margin-top:12px}
+    label{display:block;font-size:.9rem;color:#9aa3b2;margin:6px 0}
+    select,input{width:100%;padding:12px;border-radius:10px;border:1px solid rgba(255,255,255,.08);background:#0c0d11;color:#e7e9ee}
+    .row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+    .right{text-align:right}
+    .total{font-weight:700;font-size:1.25rem}
+    .actions{position:fixed;left:0;right:0;bottom:0;padding:12px;background:linear-gradient(180deg,rgba(14,15,19,0),rgba(14,15,19,.95) 40%,rgba(14,15,19,1))}
+    .btn{display:block;width:100%;max-width:640px;margin:0 auto;background:#ef4444;border:none;color:#fff;padding:14px 18px;border-radius:12px;font-weight:700;font-size:1rem;cursor:pointer}
+    .btn[disabled]{opacity:.5;cursor:not-allowed}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div style="font-weight:700">Boutique • T-Shirt</div>
+      <div id="ton-ui"></div>
+    </header>
+
+    <section class="card">
+      <label>Produit</label>
+      <div style="font-weight:600">T-Shirt 9YVER</div>
+
+      <div class="row" style="margin-top:8px">
+        <div>
+          <label>Taille</label>
+          <select id="size">
+            <option>S</option><option selected>M</option><option>L</option><option>XL</option>
+          </select>
+        </div>
+        <div>
+          <label>Quantité</label>
+          <input id="qty" type="number" min="1" max="10" value="1">
+        </div>
+      </div>
+
+      <div class="row" style="margin-top:12px">
+        <div>
+          <div style="color:#9aa3b2">Prix unitaire</div>
+          <div><span id="unit-eur">—</span> € (~<span id="unit-ton">—</span> TON)</div>
+        </div>
+        <div class="right">
+          <div style="color:#9aa3b2">Total</div>
+          <div class="total"><span id="tot-eur">—</span> € (~<span id="tot-ton">—</span> TON)</div>
+        </div>
+      </div>
+      <div style="color:#9aa3b2;margin-top:6px">Taux TON fixe côté app. Ajuste selon le marché.</div>
+    </section>
+
+    <section class="card">
+      <div style="color:#9aa3b2">Wallet</div>
+      <div id="wallet">Non connecté</div>
+    </section>
+  </div>
+
+  <div class="actions">
+    <button id="pay" class="btn" disabled>Payer en TON</button>
+  </div>
+
+<script>
+  // --------- CONFIG (TODO) ---------
+  const UNIT_PRICE_EUR = 29.90;          // TODO: ton prix
+  const EUR_PER_TON    = 6.00;           // TODO: 1 TON = X €
+  const MERCHANT_ADDR  = "UQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"; // TODO: ton wallet TON (adresse user-friendly)
+
+  // --------- Telegram ---------
+  const tg = window.Telegram?.WebApp;
+  if (tg){ tg.ready(); tg.expand(); }
+
+  // --------- TonConnect UI ---------
+  const ton = new TON_CONNECT_UI.TonConnectUI({
+    manifestUrl: "https://tonpseudo.github.io/telegram-miniapp/tonconnect-manifest.json" // TODO: URL de ton manifest
+  });
+  ton.render(document.getElementById("ton-ui"));
+
+  function shortAddr(a){ return a ? a.slice(0,4)+"…"+a.slice(-4) : "Non connecté"; }
+  async function updateWallet() {
+    document.getElementById("wallet").textContent = shortAddr(ton.account?.address);
+    document.getElementById("pay").disabled = !ton.account;
+  }
+  ton.onStatusChange(updateWallet);
+  updateWallet();
+
+  // --------- Prix ---------
+  const qe = id => document.getElementById(id);
+  const unitE = qe("unit-eur"), unitT = qe("unit-ton");
+  const totE  = qe("tot-eur"),  totT  = qe("tot-ton");
+
+  function eurToTon(eur){ return +(eur / EUR_PER_TON).toFixed(3); }
+  function compute(){
+    const q = Math.max(1, Math.min(10, parseInt(qe("qty").value||"1",10)));
+    qe("qty").value = q;
+    unitE.textContent = UNIT_PRICE_EUR.toFixed(2);
+    unitT.textContent = eurToTon(UNIT_PRICE_EUR);
+    const totalEur = +(UNIT_PRICE_EUR * q).toFixed(2);
+    totE.textContent = totalEur.toFixed(2);
+    totT.textContent = eurToTon(totalEur);
+  }
+  compute();
+  qe("qty").addEventListener("input", compute);
+  qe("size").addEventListener("change", compute);
+
+  // --------- Paiement ---------
+  async function pay(){
+    if (!ton.account){ alert("Connecte un wallet TON."); return; }
+    const qty = parseInt(qe("qty").value,10);
+    const totalEur = +(UNIT_PRICE_EUR * qty).toFixed(2);
+    const totalTon = eurToTon(totalEur);
+    const nano = BigInt(Math.round(totalTon * 1e9));
+
+    // Transaction simple: envoi à l’adresse marchand
+    try {
+      await ton.sendTransaction({
+        validUntil: Math.floor(Date.now()/1000)+300,
+        messages: [{ address: MERCHANT_ADDR, amount: nano.toString() }]
+      });
+
+      // Envoi des infos de commande au bot
+      const payload = {
+        action:"order",
+        product:"T-Shirt 9YVER",
+        size: qe("size").value,
+        qty,
+        totals:{ eur: totalEur, ton: totalTon, eur_per_ton: EUR_PER_TON },
+        wallet: ton.account?.address || null,
+        ts: new Date().toISOString()
+      };
+      if (tg){ tg.sendData(JSON.stringify(payload)); tg.close(); }
+      else { alert("Paiement envoyé. Ouvre via Telegram pour finaliser."); }
+    } catch(e){
+      alert("Paiement annulé ou échec.");
+      console.error(e);
+    }
+  }
+  document.getElementById("pay").addEventListener("click", pay);
+</script>
+</body>
+</html>
